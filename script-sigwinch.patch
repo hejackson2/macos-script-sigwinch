@@ -1,0 +1,67 @@
+diff --git a/script/script.c b/script/script.c
+index f57971e..d51173e 100644
+--- a/script/script.c
++++ b/script/script.c
+@@ -104,6 +104,29 @@ static TAILQ_HEAD(, buf_elm) obuf_list = TAILQ_HEAD_INITIALIZER(obuf_list);
+ 
+ static struct termios tt;
+ 
++static volatile sig_atomic_t winch_pending;
++
++static void
++winch_handler(int sig __unused)
++{
++	winch_pending = 1;
++}
++
++/*
++ * Propagate the controlling terminal's current window size to the pty.
++ * Setting TIOCSWINSZ on the master causes the kernel to deliver SIGWINCH
++ * to the foreground process group on the slave side.
++ */
++static void
++sync_winsize(void)
++{
++	struct winsize ws;
++
++	winch_pending = 0;
++	if (ioctl(STDIN_FILENO, TIOCGWINSZ, &ws) == 0)
++		(void)ioctl(master, TIOCSWINSZ, &ws);
++}
++
+ #ifndef TSTAMP_FMT
+ /* useful for tool and human reading */
+ # define TSTAMP_FMT "%n@ %s [%Y-%m-%d %T]%n"
+@@ -303,9 +326,23 @@ main(int argc, char *argv[])
+ 	}
+ 	close(slave);
+ 
++	if (ttyflg) {
++		struct sigaction sa;
++
++		memset(&sa, 0, sizeof(sa));
++		sa.sa_handler = winch_handler;
++		sigemptyset(&sa.sa_mask);
++		sa.sa_flags = 0;	/* no SA_RESTART: let select() see EINTR */
++		(void)sigaction(SIGWINCH, &sa, NULL);
++		/* Catch any resize that happened before the handler was set. */
++		sync_winsize();
++	}
++
+ 	start = tvec = time(0);
+ 	readstdin = 1;
+ 	for (;;) {
++		if (winch_pending)
++			sync_winsize();
+ 		FD_ZERO(&rfd);
+ 		FD_ZERO(&wfd);
+ 		FD_SET(master, &rfd);
+@@ -328,6 +365,8 @@ main(int argc, char *argv[])
+ 		n = select(master + 1, &rfd, &wfd, NULL, tvp);
+ 		if (n < 0 && errno != EINTR)
+ 			break;
++		if (winch_pending)
++			sync_winsize();
+ 		if (n > 0 && FD_ISSET(STDIN_FILENO, &rfd)) {
+ 			cc = read(STDIN_FILENO, ibuf, BUFSIZ);
+ 			if (cc < 0)
