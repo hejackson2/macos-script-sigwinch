@@ -52,7 +52,7 @@ The test starts `script` in a 24x80 pty, resizes it to 40x120, and checks that t
 
 ## Upstream
 
-- Apple Feedback: _FB number TBD_
+- Apple Feedback: FB26030269
 
 ## License
 
